@@ -1,4 +1,4 @@
-# team042-IlliniJoin
+# 042-IlliniJoin
 
 ## Basic Information
 
