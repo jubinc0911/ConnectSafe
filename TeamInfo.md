@@ -1,28 +1,36 @@
-# team000-sample
+# team042-IlliniJoin
 
 ## Basic Information
 
-|   Info      |        Description     |
-| ----------- | ---------------------- |
-| TeamID      |        Team-000        |
-| TeamName    |         sample         |
-| Captain     |       Abdu Alawini     |
-| Captain     |  alawini@illinois.edu  |
-| Member1     |        Kevin Pei       |
-| Member1     |  kevin2@illinois.edu   |
-| Member2     |                        |
-| Member2     |                        |
-| Member3     |                        |
-| Member3     |                        |
+
+| Info     | Description                                           |
+| -------- | ----------------------------------------------------- |
+| TeamID   | Team-042                                              |
+| TeamName | IlliniJoin                                            |
+| Captain  | Ju-Bin Choi                                           |
+| Captain  | [jubinc2@illinois.edu](mailto:jubinc2@illinois.edu)   |
+| Member1  | Nikunj Padia                                          |
+| Member1  | [padia2@illinois.edu](mailto:padia2@illinois.edu)     |
+| Member2  | Shayaan Ahmed                                         |
+| Member2  | [srahmed3@illinois.edu](mailto:srahmed3@illinois.edu) |
+| Member3  | Zhiyuan Chen                                          |
+| Member3  | [zc67@illinois.edu](mailto:zc67@illinois.edu)         |
+
+
+
 
 ## Project Information
 
-|   Info      |        Description     |
-| ----------- | ---------------------- |
-|  Title      |       ProjectTitle     |
-| System URL  |      link_to_system    |
-| Video Link  |      link_to_video     |
+
+| Info       | Description |
+| ---------- | ----------- |
+| Title      | TBD         |
+| System URL | TBD         |
+| Video Link | TBD         |
+
+
+
 
 ## Project Summary
 
-This is a summary of the project!
+TBD!
