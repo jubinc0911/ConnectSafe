@@ -24,7 +24,7 @@
 
 | Info       | Description |
 | ---------- | ----------- |
-| Title      | TBD         |
+| Title      | ConnectSafe |
 | System URL | TBD         |
 | Video Link | TBD         |
 
@@ -33,4 +33,7 @@
 
 ## Project Summary
 
-TBD!
+ConnectSafe is a flight connection risk analysis application that uses historical
+flight delay data and airport minimum connection times to estimate the safety of
+connecting itineraries. Users can analyze connection risk, view historical delay
+information, and save and manage trips through a personalized dashboard.
