@@ -4,6 +4,7 @@
 
 - Team ID: 042
 - Team Name: IlliniJoin
+- Project Name: ConnectSafe
 
 ## Permission
 
