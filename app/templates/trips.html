@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+
+{% macro trip_fields(t=None) %}
+  <div class="row">
+    <div><label>Origin (IATA)</label><input name="origin_code" maxlength="3" required value="{{ t.origin_code if t }}" placeholder="HNL"></div>
+    <div><label>Transfer hub</label>
+      <select name="hub_code" required>
+        {% for h in hubs %}<option value="{{ h.iata_code }}" {{ 'selected' if t and t.hub_code == h.iata_code }}>{{ h.iata_code }}</option>{% endfor %}
+      </select></div>
+    <div><label>Carrier</label>
+      <select name="carrier_code" required>
+        {% for c in carriers %}<option value="{{ c.carrier_code }}" {{ 'selected' if t and t.carrier_code == c.carrier_code }}>{{ c.carrier_name }}</option>{% endfor %}
+      </select></div>
+  </div>
+  <div class="row">
+    <div><label>Scheduled arrival</label><input type="datetime-local" name="sched_arrival" required value="{{ t.sched_arrival.strftime('%Y-%m-%dT%H:%M') if t }}"></div>
+    <div><label>Next departure</label><input type="datetime-local" name="next_departure" required value="{{ t.next_departure.strftime('%Y-%m-%dT%H:%M') if t }}"></div>
+    <div><label>Personal buffer (min)</label><input type="number" min="0" name="user_buffer_min" value="{{ t.user_buffer_min if t else 0 }}"></div>
+    <div><label>Risk mode</label>
+      <select name="risk_percentile">
+        <option value="80" {{ 'selected' if not t or t.risk_percentile == 80 }}>Standard (P80)</option>
+        <option value="90" {{ 'selected' if t and t.risk_percentile == 90 }}>Conservative (P90)</option>
+      </select></div>
+  </div>
+  <div style="margin-bottom:14px"><label>Notes</label><input name="notes" maxlength="500" value="{{ t.notes or '' if t }}" placeholder="Add note..."></div>
+{% endmacro %}
+
+{% block content %}
+<h1>Trip Analysis</h1>
+<p class="sub">Save connections, adjust your buffer, and see which trips are at risk of a missed connection.</p>
+
+<div class="card">
+  <h2>+ New Trip</h2>
+  <form method="post" action="{{ url_for('trip_create') }}">
+    {{ trip_fields() }}
+    <button type="submit">Save Trip</button>
+  </form>
+</div>
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <h2 style="margin:0">Saved Trips ({{ trips|length }})</h2>
+    {% if at_risk is none %}
+      <a class="btn secondary" href="{{ url_for('trips', risk=1) }}">Check missed-connection risk</a>
+    {% else %}
+      <a class="btn secondary" href="{{ url_for('trips') }}">Hide risk check</a>
+    {% endif %}
+  </div>
+  {% if at_risk is not none %}
+    <p class="muted">{{ at_risk|length }} trip(s) at risk (safe flights below the trip's percentile threshold). Shown for the 15 lowest-scoring trips.</p>
+  {% endif %}
+  <table>
+    <tr><th>Route</th><th>Layover</th><th>Buffer</th><th>Mode</th>{% if at_risk is not none %}<th>Connect rate</th>{% endif %}<th>Notes</th><th>Actions</th></tr>
+    {% for t in trips %}
+    {% set r = at_risk[t.trip_id] if at_risk is not none and t.trip_id in at_risk else None %}
+    <tr class="{{ 'risk' if r }}">
+      <td><b>{{ t.origin_code }} &rarr; {{ t.hub_code }}</b><br><span class="muted">{{ t.carrier_name }}</span></td>
+      <td>{{ t.layover_min }} min<br><span class="muted">MCT {{ t.mct_domestic }}m &middot; {{ t.sched_arrival.strftime('%b %d %H:%M') }}</span></td>
+      <td>{{ t.user_buffer_min }} min</td>
+      <td>P{{ t.risk_percentile }}</td>
+      {% if at_risk is not none %}
+      <td>{% if r %}<span class="pill r">At risk</span><br>{{ r.pct_connect }}% ({{ r.safe_flights }}/{{ r.route_flights }})<br><span class="muted">allowed delay {{ r.allowed_delay_min }}m</span>{% else %}<span class="pill g">OK</span>{% endif %}</td>
+      {% endif %}
+      <td>{{ t.notes or '' }}</td>
+      <td>
+        <details>
+          <summary>Edit</summary>
+          <form method="post" action="{{ url_for('trip_update', trip_id=t.trip_id) }}" style="min-width:420px;margin-top:8px">
+            {{ trip_fields(t) }}
+            <button type="submit">Update</button>
+          </form>
+        </details>
+        <form class="inline" method="post" action="{{ url_for('trip_delete', trip_id=t.trip_id) }}" onsubmit="return confirm('Delete this trip?')">
+          <button class="danger" type="submit" style="margin-top:6px">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">No saved trips yet.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

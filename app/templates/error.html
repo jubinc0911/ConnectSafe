@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Database unreachable</h1>
+<div class="card">
+  <p>The app could not connect to the MySQL database. Check DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, and that the Cloud SQL Auth Proxy (or authorized network) is running.</p>
+  <pre>{{ message }}</pre>
+</div>
+{% endblock %}

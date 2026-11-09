@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Delay Percentile Lookup</h1>
+<p class="sub">80th-percentile arrival delay by transfer hub and carrier, from completed BTS flights.</p>
+
+<div class="grid">
+  <div>
+    <div class="card">
+      <form method="get" action="{{ url_for('lookup') }}">
+        <div class="row">
+          <div>
+            <label for="hub">Transfer hub</label>
+            <select name="hub" id="hub" required>
+              <option value="">Select a hub</option>
+              {% for h in hubs %}
+              <option value="{{ h.iata_code }}" {{ 'selected' if h.iata_code == hub }}>{{ h.iata_code }} - {{ h.airport_name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="carrier">Highlight carrier (optional)</label>
+            <select name="carrier" id="carrier">
+              <option value="">All carriers</option>
+              {% for c in carriers %}
+              <option value="{{ c.carrier_code }}" {{ 'selected' if c.carrier_code == carrier }}>{{ c.carrier_name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <button type="submit">Look Up</button>
+      </form>
+    </div>
+
+    {% if selected %}
+    <div class="card">
+      <h2>{{ hub }} &middot; {{ selected.carrier_name }}</h2>
+      <div class="stats">
+        <div class="stat hi"><b>{{ selected.p80_delay }}</b><span>80th pct delay (min)</span></div>
+        <div class="stat"><b>{{ selected.avg_delay }}</b><span>avg delay (min)</span></div>
+        <div class="stat"><b>{{ selected.mct_domestic }}</b><span>min connect time (min)</span></div>
+        <div class="stat"><b>{{ '{:,}'.format(selected.flights) }}</b><span>flights</span></div>
+      </div>
+      <p>80% of {{ selected.carrier_name }} flights arrive at {{ hub }} within <b>{{ selected.p80_delay }} minutes</b> of schedule.
+         With a {{ selected.mct_domestic }}-minute minimum connection time, plan a layover of at least
+         <b>{{ selected.min_layover_min }} minutes</b>.</p>
+    </div>
+    {% endif %}
+
+    {% if results is not none %}
+    <div class="card">
+      <h2>All carriers into {{ hub }}</h2>
+      {% if results %}
+      <table>
+        <tr><th>Carrier</th><th>P80 delay</th><th>Avg delay</th><th>MCT</th><th>Min layover</th><th>Flights</th></tr>
+        {% for r in results %}
+        <tr class="{{ 'hl' if r.carrier_code == carrier }}">
+          <td>{{ r.carrier_name }}</td>
+          <td>{{ r.p80_delay }}m</td>
+          <td>{{ r.avg_delay }}m</td>
+          <td>{{ r.mct_domestic }}m</td>
+          <td>{{ r.min_layover_min }}m</td>
+          <td>{{ '{:,}'.format(r.flights) }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<p class="muted">No completed flights found for this hub.</p>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Recent Lookups</h2>
+      {% for r in recent %}
+        <p style="margin:0 0 10px"><a href="{{ url_for('lookup', hub=r.airport_code, carrier=r.carrier_code) }}">{{ r.airport_code }} &middot; {{ r.carrier_name }}</a><br>
+        <span class="muted">{{ r.last_lookup_at.strftime('%b %d, %H:%M') }}</span></p>
+      {% else %}<p class="muted">No lookups yet.</p>{% endfor %}
+    </div>
+    <div class="card">
+      <h2>Available Hubs</h2>
+      {% for h in hubs %}<a class="pill {{ 'g' if h.iata_code == hub else '' }}" style="background:{{ '' if h.iata_code == hub else '#f1f5f9' }};text-decoration:none;color:inherit;margin:2px" href="{{ url_for('lookup', hub=h.iata_code) }}">{{ h.iata_code }}</a>{% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
