@@ -50,6 +50,21 @@
 <h1>Trip Analysis</h1>
 <p class="sub">Save connections, adjust your buffer, and see missed-connection risk at a glance.</p>
 
+{% if alerts %}
+<div class="card" style="border-color:#fecaca;background:#fef2f2">
+  <h2>Trip alerts ({{ alerts|length }})</h2>
+  <p class="muted" style="margin-top:0">Created automatically by a DB trigger when allowed delay &lt; 0 (layover − MCT − buffer).</p>
+  <ul style="margin:0;padding-left:18px">
+    {% for a in alerts %}
+    <li style="margin-bottom:6px">
+      {{ a.message }}
+      <span class="muted">· trip #{{ a.trip_id }} · {{ a.created_at.strftime('%b %d %H:%M') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>+ New Trip</h2>
   <form method="post" action="{{ url_for('trip_create') }}">

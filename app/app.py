@@ -384,11 +384,26 @@ def trips():
         }
         if level == "risk":
             at_risk[int(r["trip_id"])] = r
+    # Populated by DB triggers on TrackedTrips insert/update when layover is too tight.
+    alerts = []
+    try:
+        alerts = fetch_all(
+            """SELECT alert_id, trip_id, allowed_delay_min, message, created_at
+               FROM TripAlerts
+               WHERE user_id = %s AND resolved = 0
+               ORDER BY created_at DESC, alert_id DESC
+               LIMIT 20""",
+            (uid,),
+        )
+    except pymysql.err.ProgrammingError:
+        # Table/trigger not migrated yet.
+        alerts = []
     return render_template(
         "trips.html",
         trips=rows,
         at_risk=at_risk,
         risk_rates=risk_rates,
+        alerts=alerts,
         hubs=hubs(),
         carriers=carriers(),
         active="trips",
