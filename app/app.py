@@ -1,9 +1,11 @@
 import os
 from contextlib import contextmanager
+from functools import wraps
 
 import pymysql
 import pymysql.cursors
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import Flask, flash, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
@@ -21,8 +23,8 @@ DB_CONFIG = {
     "autocommit": False,
 }
 
-# No login yet: all trips/lookups belong to this user (Users table, auto-generated).
-CURRENT_USER_ID = int(os.environ.get("CURRENT_USER_ID", "1"))
+# Fallback when not logged in (Users table seed / local testing).
+DEFAULT_USER_ID = int(os.environ.get("CURRENT_USER_ID", "1"))
 
 
 @contextmanager
@@ -40,11 +42,34 @@ def fetch_all(sql, params=None):
         return cur.fetchall()
 
 
+def fetch_one(sql, params=None):
+    rows = fetch_all(sql, params)
+    return rows[0] if rows else None
+
+
 def execute(sql, params=None):
     with db() as conn, conn.cursor() as cur:
         n = cur.execute(sql, params or ())
         conn.commit()
         return n
+
+
+def current_user_id():
+    return session.get("user_id") or DEFAULT_USER_ID
+
+
+def current_user():
+    uid = session.get("user_id")
+    if not uid:
+        return None
+    return fetch_one(
+        "SELECT user_id, username, email FROM Users WHERE user_id = %s", (uid,)
+    )
+
+
+@app.context_processor
+def inject_globals():
+    return {"current_user": current_user()}
 
 
 # ---------------------------------------------------------------- queries
@@ -90,11 +115,14 @@ ORDER BY p.p80_delay DESC, c.carrier_name
 LIMIT 15
 """
 
-# Advanced Query 2 from advanced_queries.sql, with user_id = 1 replaced by %(uid)s.
-Q_AT_RISK = """
+# Advanced Query 2 variant: connect rates for all of a user's trips (shown by default).
+Q_TRIP_RATES = """
 SELECT x.trip_id, x.origin_code, x.hub_code, x.carrier_name, x.layover_min,
        x.allowed_delay_min, x.risk_percentile, x.safe_flights, x.route_flights,
-       ROUND(100 * x.safe_flights / x.route_flights, 1) AS pct_connect
+       CASE
+         WHEN x.route_flights = 0 THEN 0
+         ELSE ROUND(100 * x.safe_flights / x.route_flights, 1)
+       END AS pct_connect
 FROM (
     SELECT t.trip_id, t.origin_code, t.hub_code, t.risk_percentile, c.carrier_name,
            TIMESTAMPDIFF(MINUTE, t.sched_arrival, t.next_departure) AS layover_min,
@@ -121,9 +149,7 @@ FROM (
             ON c.carrier_code = t.carrier_code
     WHERE t.user_id = %(uid)s
 ) x
-WHERE x.safe_flights < (x.risk_percentile / 100) * x.route_flights
 ORDER BY pct_connect, x.trip_id
-LIMIT 15
 """
 
 
@@ -137,7 +163,77 @@ def carriers():
     return fetch_all("SELECT carrier_code, carrier_name FROM Carriers ORDER BY carrier_name")
 
 
-# ---------------------------------------------------------------- lookup (Retrieve)
+# ---------------------------------------------------------------- auth
+
+@app.route("/signup", methods=["GET", "POST"])
+def signup():
+    if session.get("user_id"):
+        return redirect(url_for("trips"))
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password") or ""
+        if not username or not email or not password:
+            flash("Username, email, and password are required.", "error")
+        elif len(username) < 3:
+            flash("Username must be at least 3 characters.", "error")
+        elif len(password) < 6:
+            flash("Password must be at least 6 characters.", "error")
+        elif fetch_one("SELECT user_id FROM Users WHERE username = %s", (username,)):
+            flash("That username is already taken.", "error")
+        elif fetch_one("SELECT user_id FROM Users WHERE email = %s", (email,)):
+            flash("That email is already registered.", "error")
+        else:
+            try:
+                execute(
+                    """INSERT INTO Users (username, email, password_hash)
+                       VALUES (%s, %s, %s)""",
+                    (username, email, generate_password_hash(password)),
+                )
+                user = fetch_one(
+                    "SELECT user_id, username FROM Users WHERE username = %s", (username,)
+                )
+                session["user_id"] = user["user_id"]
+                session["username"] = user["username"]
+                flash(f"Welcome, {user['username']}!", "success")
+                return redirect(url_for("trips"))
+            except pymysql.err.MySQLError as e:
+                flash(f"Could not create account: {e.args[-1]}", "error")
+    return render_template("signup.html", active="signup")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("user_id"):
+        return redirect(url_for("trips"))
+    if request.method == "POST":
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        user = fetch_one(
+            "SELECT user_id, username, password_hash FROM Users WHERE username = %s",
+            (username,),
+        )
+        if not user or not check_password_hash(user["password_hash"], password):
+            flash("Invalid username or password.", "error")
+        else:
+            session["user_id"] = user["user_id"]
+            session["username"] = user["username"]
+            flash(f"Logged in as {user['username']}.", "success")
+            nxt = request.args.get("next") or url_for("trips")
+            if not nxt.startswith("/"):
+                nxt = url_for("trips")
+            return redirect(nxt)
+    return render_template("login.html", active="login")
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    flash("Logged out.", "info")
+    return redirect(url_for("login"))
+
+
+# ---------------------------------------------------------------- lookup / search
 
 @app.route("/")
 def index():
@@ -151,6 +247,7 @@ def lookup():
     hub = (request.args.get("hub") or "").upper().strip()
     carrier = (request.args.get("carrier") or "").strip()
     results, selected = None, None
+    uid = current_user_id()
 
     if hub:
         if hub not in {h["iata_code"] for h in hub_list}:
@@ -160,12 +257,11 @@ def lookup():
             if carrier:
                 selected = next((r for r in results if r["carrier_code"] == carrier), None)
                 if selected:
-                    # Record in RecentLookups (composite PK: user, airport, carrier)
                     execute(
                         """INSERT INTO RecentLookups (user_id, airport_code, carrier_code, last_lookup_at)
                            VALUES (%s, %s, %s, NOW())
                            ON DUPLICATE KEY UPDATE last_lookup_at = NOW()""",
-                        (CURRENT_USER_ID, hub, carrier),
+                        (uid, hub, carrier),
                     )
                 else:
                     flash("No completed flights for that carrier into this hub "
@@ -175,11 +271,38 @@ def lookup():
         """SELECT r.airport_code, r.carrier_code, c.carrier_name, r.last_lookup_at
            FROM RecentLookups r JOIN Carriers c ON c.carrier_code = r.carrier_code
            WHERE r.user_id = %s ORDER BY r.last_lookup_at DESC LIMIT 5""",
-        (CURRENT_USER_ID,),
+        (uid,),
     )
     return render_template(
         "lookup.html", hubs=hub_list, carriers=carrier_list, hub=hub, carrier=carrier,
         results=results, selected=selected, recent=recent, active="lookup",
+    )
+
+
+@app.route("/search")
+def search():
+    q = (request.args.get("q") or "").strip()
+    airports, carriers_found = [], []
+    if q:
+        like = f"%{q}%"
+        airports = fetch_all(
+            """SELECT iata_code, airport_name, city, is_hub, mct_domestic
+               FROM Airports
+               WHERE iata_code LIKE %s OR airport_name LIKE %s OR city LIKE %s
+               ORDER BY is_hub DESC, iata_code
+               LIMIT 25""",
+            (like, like, like),
+        )
+        carriers_found = fetch_all(
+            """SELECT carrier_code, carrier_name
+               FROM Carriers
+               WHERE carrier_code LIKE %s OR carrier_name LIKE %s
+               ORDER BY carrier_name
+               LIMIT 25""",
+            (like, like),
+        )
+    return render_template(
+        "search.html", q=q, airports=airports, carriers=carriers_found, active="search"
     )
 
 
@@ -217,8 +340,19 @@ def parse_trip_form(form):
     return v, None
 
 
+def _risk_level(pct, threshold):
+    # pct = historical connect success % (higher = safer).
+    # threshold = trip risk mode (80 or 90); warning band is 30pp below that.
+    if pct >= threshold:
+        return "ok"
+    if pct >= threshold - 30:
+        return "warning"
+    return "risk"
+
+
 @app.route("/trips")
 def trips():
+    uid = current_user_id()
     rows = fetch_all(
         """SELECT t.trip_id, t.origin_code, t.hub_code, t.carrier_code, c.carrier_name,
                   a.mct_domestic, t.sched_arrival, t.next_departure,
@@ -229,14 +363,30 @@ def trips():
                JOIN Carriers c ON c.carrier_code = t.carrier_code
            WHERE t.user_id = %s
            ORDER BY t.next_departure DESC, t.trip_id DESC""",
-        (CURRENT_USER_ID,),
+        (uid,),
     )
-    at_risk = None
-    if request.args.get("risk"):
-        # Slow without the Stage 3 composite index on Flights; see README.
-        at_risk = {r["trip_id"]: r for r in fetch_all(Q_AT_RISK, {"uid": CURRENT_USER_ID})}
+    # Always compute connect rates (can be slow without Stage 3 indexes).
+    risk_rates = {}
+    at_risk = {}
+    for r in fetch_all(Q_TRIP_RATES, {"uid": uid}):
+        pct = float(r["pct_connect"] or 0)
+        level = _risk_level(pct, int(r["risk_percentile"]))
+        risk_rates[r["trip_id"]] = {
+            "pct_connect": pct,
+            "safe_flights": int(r["safe_flights"] or 0),
+            "route_flights": int(r["route_flights"] or 0),
+            "allowed_delay_min": int(r["allowed_delay_min"] or 0),
+            "risk_level": level,
+        }
+        if level == "risk":
+            at_risk[r["trip_id"]] = r
     return render_template(
-        "trips.html", trips=rows, at_risk=at_risk, hubs=hubs(), carriers=carriers(),
+        "trips.html",
+        trips=rows,
+        at_risk=at_risk,
+        risk_rates=risk_rates,
+        hubs=hubs(),
+        carriers=carriers(),
         active="trips",
     )
 
@@ -253,7 +403,7 @@ def trip_create():
                (user_id, origin_code, hub_code, carrier_code, sched_arrival, next_departure,
                 user_buffer_min, risk_percentile, notes)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (CURRENT_USER_ID, v["origin_code"], v["hub_code"], v["carrier_code"],
+            (current_user_id(), v["origin_code"], v["hub_code"], v["carrier_code"],
              v["sched_arrival"], v["next_departure"], v["user_buffer_min"],
              v["risk_percentile"], v["notes"]),
         )
@@ -277,7 +427,7 @@ def trip_update(trip_id):
                WHERE trip_id=%s AND user_id=%s""",
             (v["origin_code"], v["hub_code"], v["carrier_code"], v["sched_arrival"],
              v["next_departure"], v["user_buffer_min"], v["risk_percentile"], v["notes"],
-             trip_id, CURRENT_USER_ID),
+             trip_id, current_user_id()),
         )
         flash("Trip updated." if n else "No changes made.", "success" if n else "info")
     except pymysql.err.MySQLError as e:
@@ -288,7 +438,8 @@ def trip_update(trip_id):
 @app.route("/trips/<int:trip_id>/delete", methods=["POST"])
 def trip_delete(trip_id):
     n = execute(
-        "DELETE FROM TrackedTrips WHERE trip_id=%s AND user_id=%s", (trip_id, CURRENT_USER_ID)
+        "DELETE FROM TrackedTrips WHERE trip_id=%s AND user_id=%s",
+        (trip_id, current_user_id()),
     )
     flash("Trip deleted." if n else "Trip not found.", "success" if n else "error")
     return redirect(url_for("trips"))

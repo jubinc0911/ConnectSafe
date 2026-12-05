@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Keyword Search</h1>
+<p class="sub">Search airports and carriers by code, name, or city.</p>
+
+<div class="card">
+  <form method="get" action="{{ url_for('search') }}">
+    <div class="row">
+      <div style="grid-column:1/-1">
+        <label for="q">Keyword</label>
+        <input id="q" name="q" value="{{ q }}" placeholder="e.g. Chicago, ORD, United" autofocus>
+      </div>
+    </div>
+    <button type="submit">Search</button>
+  </form>
+</div>
+
+{% if q %}
+<div class="grid">
+  <div class="card">
+    <h2>Airports ({{ airports|length }})</h2>
+    {% if airports %}
+    <table>
+      <tr><th>Code</th><th>Name</th><th>City</th><th>Hub</th><th></th></tr>
+      {% for a in airports %}
+      <tr>
+        <td><b>{{ a.iata_code }}</b></td>
+        <td>{{ a.airport_name }}</td>
+        <td>{{ a.city }}</td>
+        <td>{% if a.is_hub %}<span class="pill g">Hub</span>{% else %}—{% endif %}</td>
+        <td>
+          {% if a.is_hub %}
+          <a class="btn secondary" href="{{ url_for('lookup', hub=a.iata_code) }}">Lookup</a>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">No airports matched “{{ q }}”.</p>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2>Carriers ({{ carriers|length }})</h2>
+    {% if carriers %}
+    <table>
+      <tr><th>Code</th><th>Name</th></tr>
+      {% for c in carriers %}
+      <tr>
+        <td><b>{{ c.carrier_code }}</b></td>
+        <td>{{ c.carrier_name }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">No carriers matched “{{ q }}”.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

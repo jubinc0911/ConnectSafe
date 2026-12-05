@@ -25,9 +25,29 @@
   <div style="margin-bottom:14px"><label>Notes</label><input name="notes" maxlength="500" value="{{ t.notes or '' if t }}" placeholder="Add note..."></div>
 {% endmacro %}
 
+{% macro connect_donut(pct, level) %}
+  {# Single-expression set: Jinja scopes {% set %} inside if-blocks. #}
+  {% set color = '#b91c1c' if level == 'risk' else ('#ea580c' if level == 'warning' else '#14612e') %}
+  <div class="donut donut-{{ level }}"
+       style="background:conic-gradient({{ color }} 0 {{ pct }}%, #e5e7eb {{ pct }}% 100%);"
+       title="{{ pct }}% connect rate · {{ level }}">
+    <span style="color:{{ color }}">{{ pct|round|int }}%</span>
+  </div>
+{% endmacro %}
+
 {% block content %}
+{% set ns = namespace(risk_n=0, warn_n=0) %}
+{% for t in trips %}
+  {% set rate = risk_rates.get(t.trip_id) if risk_rates else None %}
+  {% if rate and rate.risk_level == 'risk' %}
+    {% set ns.risk_n = ns.risk_n + 1 %}
+  {% elif rate and rate.risk_level == 'warning' %}
+    {% set ns.warn_n = ns.warn_n + 1 %}
+  {% endif %}
+{% endfor %}
+
 <h1>Trip Analysis</h1>
-<p class="sub">Save connections, adjust your buffer, and see which trips are at risk of a missed connection.</p>
+<p class="sub">Save connections, adjust your buffer, and see missed-connection risk at a glance.</p>
 
 <div class="card">
   <h2>+ New Trip</h2>
@@ -40,27 +60,37 @@
 <div class="card">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <h2 style="margin:0">Saved Trips ({{ trips|length }})</h2>
-    {% if at_risk is none %}
-      <a class="btn secondary" href="{{ url_for('trips', risk=1) }}">Check missed-connection risk</a>
-    {% else %}
-      <a class="btn secondary" href="{{ url_for('trips') }}">Hide risk check</a>
-    {% endif %}
   </div>
-  {% if at_risk is not none %}
-    <p class="muted">{{ at_risk|length }} trip(s) at risk (safe flights below the trip's percentile threshold). Shown for the 15 lowest-scoring trips.</p>
-  {% endif %}
+  <p class="muted">
+    {{ ns.risk_n }} at risk · {{ ns.warn_n }} warning ·
+    ≥ mode = OK (safe), within 30 below = warning, lower = at risk (likely miss).
+  </p>
   <table>
-    <tr><th>Route</th><th>Layover</th><th>Buffer</th><th>Mode</th>{% if at_risk is not none %}<th>Connect rate</th>{% endif %}<th>Notes</th><th>Actions</th></tr>
+    <tr><th>Route</th><th>Layover</th><th>Buffer</th><th>Mode</th><th>Connect rate</th><th>Notes</th><th>Actions</th></tr>
     {% for t in trips %}
-    {% set r = at_risk[t.trip_id] if at_risk is not none and t.trip_id in at_risk else None %}
-    <tr class="{{ 'risk' if r }}">
+    {% set rate = risk_rates.get(t.trip_id) if risk_rates else None %}
+    {% set level = rate.risk_level if rate else 'ok' %}
+    <tr class="{{ 'risk' if level == 'risk' else ('warn' if level == 'warning' else 'ok') }}">
       <td><b>{{ t.origin_code }} &rarr; {{ t.hub_code }}</b><br><span class="muted">{{ t.carrier_name }}</span></td>
       <td>{{ t.layover_min }} min<br><span class="muted">MCT {{ t.mct_domestic }}m &middot; {{ t.sched_arrival.strftime('%b %d %H:%M') }}</span></td>
       <td>{{ t.user_buffer_min }} min</td>
       <td>P{{ t.risk_percentile }}</td>
-      {% if at_risk is not none %}
-      <td>{% if r %}<span class="pill r">At risk</span><br>{{ r.pct_connect }}% ({{ r.safe_flights }}/{{ r.route_flights }})<br><span class="muted">allowed delay {{ r.allowed_delay_min }}m</span>{% else %}<span class="pill g">OK</span>{% endif %}</td>
-      {% endif %}
+      <td>
+        {% if rate %}
+          <div class="donut-wrap">
+            {{ connect_donut(rate.pct_connect, level) }}
+            <div class="donut-label">
+              {% if level == 'risk' %}<span class="pill r">At risk</span>
+              {% elif level == 'warning' %}<span class="pill y">Warning</span>
+              {% else %}<span class="pill g">OK</span>{% endif %}<br>
+              {{ rate.safe_flights }}/{{ rate.route_flights }} flights
+              <br><span class="muted">allowed {{ rate.allowed_delay_min }}m</span>
+            </div>
+          </div>
+        {% else %}
+          <span class="muted">No history</span>
+        {% endif %}
+      </td>
       <td>{{ t.notes or '' }}</td>
       <td>
         <details>
