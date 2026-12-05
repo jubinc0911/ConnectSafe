@@ -26,22 +26,23 @@
 {% endmacro %}
 
 {% macro connect_donut(pct, level) %}
-  {# Single-expression set: Jinja scopes {% set %} inside if-blocks. #}
-  {% set color = '#b91c1c' if level == 'risk' else ('#ea580c' if level == 'warning' else '#14612e') %}
+  {% set color = '#9ca3af' if level == 'unknown' else ('#b91c1c' if level == 'risk' else ('#ea580c' if level == 'warning' else '#14612e')) %}
+  {% set slice = 0 if level == 'unknown' else pct %}
+  {% set label = '—' if level == 'unknown' else ((pct|round|int)|string ~ '%') %}
   <div class="donut donut-{{ level }}"
-       style="background:conic-gradient({{ color }} 0 {{ pct }}%, #e5e7eb {{ pct }}% 100%);"
-       title="{{ pct }}% connect rate · {{ level }}">
-    <span style="color:{{ color }}">{{ pct|round|int }}%</span>
+       style="background:conic-gradient({{ color }} 0 {{ slice }}%, #e5e7eb {{ slice }}% 100%);"
+       title="{{ 'No flight history' if level == 'unknown' else (pct ~ '% connect rate · ' ~ level) }}">
+    <span style="color:{{ color }}">{{ label }}</span>
   </div>
 {% endmacro %}
 
 {% block content %}
 {% set ns = namespace(risk_n=0, warn_n=0) %}
 {% for t in trips %}
-  {% set rate = risk_rates.get(t.trip_id) if risk_rates else None %}
-  {% if rate and rate.risk_level == 'risk' %}
+  {% set rate = risk_rates.get(t.trip_id|int) if risk_rates else None %}
+  {% if rate and rate.route_flights > 0 and rate.risk_level == 'risk' %}
     {% set ns.risk_n = ns.risk_n + 1 %}
-  {% elif rate and rate.risk_level == 'warning' %}
+  {% elif rate and rate.route_flights > 0 and rate.risk_level == 'warning' %}
     {% set ns.warn_n = ns.warn_n + 1 %}
   {% endif %}
 {% endfor %}
@@ -68,15 +69,16 @@
   <table>
     <tr><th>Route</th><th>Layover</th><th>Buffer</th><th>Mode</th><th>Connect rate</th><th>Notes</th><th>Actions</th></tr>
     {% for t in trips %}
-    {% set rate = risk_rates.get(t.trip_id) if risk_rates else None %}
-    {% set level = rate.risk_level if rate else 'ok' %}
-    <tr class="{{ 'risk' if level == 'risk' else ('warn' if level == 'warning' else 'ok') }}">
+    {% set rate = risk_rates.get(t.trip_id|int) if risk_rates else None %}
+    {% set route_n = rate.route_flights if rate else 0 %}
+    {% set level = rate.risk_level if rate else 'unknown' %}
+    <tr class="{{ 'risk' if level == 'risk' else ('warn' if level == 'warning' else ('ok' if level == 'ok' else '')) }}">
       <td><b>{{ t.origin_code }} &rarr; {{ t.hub_code }}</b><br><span class="muted">{{ t.carrier_name }}</span></td>
       <td>{{ t.layover_min }} min<br><span class="muted">MCT {{ t.mct_domestic }}m &middot; {{ t.sched_arrival.strftime('%b %d %H:%M') }}</span></td>
       <td>{{ t.user_buffer_min }} min</td>
       <td>P{{ t.risk_percentile }}</td>
       <td>
-        {% if rate %}
+        {% if rate and route_n > 0 %}
           <div class="donut-wrap">
             {{ connect_donut(rate.pct_connect, level) }}
             <div class="donut-label">
@@ -88,7 +90,14 @@
             </div>
           </div>
         {% else %}
-          <span class="muted">No history</span>
+          <div class="donut-wrap">
+            {{ connect_donut(0, 'unknown') }}
+            <div class="donut-label">
+              <span class="pill" style="background:#f3f4f6;color:#4b5563">No history</span><br>
+              <span class="muted">0/0 flights for this origin→hub→carrier.
+                Check carrier/airport codes — ticket brand (e.g. AA) may be operated by a regional carrier (e.g. Envoy/MQ).</span>
+            </div>
+          </div>
         {% endif %}
       </td>
       <td>{{ t.notes or '' }}</td>

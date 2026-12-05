@@ -340,9 +340,12 @@ def parse_trip_form(form):
     return v, None
 
 
-def _risk_level(pct, threshold):
+def _risk_level(pct, threshold, route_flights=0):
     # pct = historical connect success % (higher = safer).
     # threshold = trip risk mode (80 or 90); warning band is 30pp below that.
+    # 0 matching Flights → unknown (not scored as risk).
+    if int(route_flights or 0) == 0:
+        return "unknown"
     if pct >= threshold:
         return "ok"
     if pct >= threshold - 30:
@@ -370,16 +373,17 @@ def trips():
     at_risk = {}
     for r in fetch_all(Q_TRIP_RATES, {"uid": uid}):
         pct = float(r["pct_connect"] or 0)
-        level = _risk_level(pct, int(r["risk_percentile"]))
-        risk_rates[r["trip_id"]] = {
+        route_n = int(r["route_flights"] or 0)
+        level = _risk_level(pct, int(r["risk_percentile"]), route_n)
+        risk_rates[int(r["trip_id"])] = {
             "pct_connect": pct,
             "safe_flights": int(r["safe_flights"] or 0),
-            "route_flights": int(r["route_flights"] or 0),
+            "route_flights": route_n,
             "allowed_delay_min": int(r["allowed_delay_min"] or 0),
             "risk_level": level,
         }
         if level == "risk":
-            at_risk[r["trip_id"]] = r
+            at_risk[int(r["trip_id"])] = r
     return render_template(
         "trips.html",
         trips=rows,
