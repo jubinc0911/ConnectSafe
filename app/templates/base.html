@@ -9,9 +9,9 @@
     * { box-sizing: border-box; }
     body { margin:0; font-family: Inter, system-ui, sans-serif; background:var(--bg); color:#111827; }
     header { background:#fff; border-bottom:1px solid var(--line); padding:14px 32px; display:flex; align-items:center; gap:24px; }
-    header .brand { font-weight:700; font-size:18px; text-decoration:none; color:inherit; }
+    header .brand { font-weight:700; font-size:18px; }
     header .brand small { font-weight:400; color:var(--muted); font-size:12px; margin-left:6px; }
-    nav { margin-left:auto; display:flex; gap:8px; align-items:center; }
+    nav { margin-left:auto; display:flex; gap:8px; }
     nav a { text-decoration:none; color:var(--muted); padding:8px 14px; border-radius:8px; }
     nav a.active { background:#e8f5ec; color:var(--green); border:1px solid #bfe3c9; }
     main { max-width:1100px; margin:0 auto; padding:24px 32px 64px; }
@@ -32,6 +32,7 @@
     td { padding:10px 8px; border-bottom:1px solid #f1f1f1; vertical-align:top; }
     tr.hl td { background:#ecf8ef; font-weight:600; }
     tr.risk td { background:#fef2f2; }
+    tr.warn td { background:#fffbeb; }
     .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; }
     .pill.g { background:#dcfce7; color:#166534; } .pill.y { background:#fef3c7; color:#92400e; } .pill.r { background:#fee2e2; color:#991b1b; }
     .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:12px; margin:12px 0; }
@@ -42,11 +43,23 @@
     .muted { color:var(--muted); font-size:13px; }
     details { margin-top:6px; } summary { cursor:pointer; color:var(--green); font-weight:600; }
     .inline { display:inline; }
+    .mock-banner { background:#fff7ed; border-bottom:1px solid #fed7aa; color:#9a3412; padding:8px 32px; font-size:13px; }
+    .donut-wrap { display:flex; align-items:center; gap:10px; }
+    .donut {
+      width:52px; height:52px; flex:0 0 52px; border-radius:50%;
+      display:grid; place-items:center; position:relative;
+    }
+    .donut::before {
+      content:""; position:absolute; inset:7px; border-radius:50%; background:#fff;
+    }
+    .donut span { position:relative; font-size:11px; font-weight:700; }
+    .donut-label { font-size:12px; line-height:1.35; }
   </style>
 </head>
 <body>
+{% if mock_db %}<div class="mock-banner">Mock mode — sample data only. Cloud SQL is not connected.</div>{% endif %}
 <header>
-  <a class="brand" href="{{ url_for('index') }}">&#9992; ConnectSafe<small>by IlliniJoin</small></a>
+  <a class="brand" href="{{ url_for('index') }}" style="text-decoration:none;color:inherit">&#9992; ConnectSafe<small>by IlliniJoin</small></a>
   <nav>
     <a href="{{ url_for('lookup') }}" class="{{ 'active' if active == 'lookup' }}">Delay Lookup</a>
     <a href="{{ url_for('search') }}" class="{{ 'active' if active == 'search' }}">Search</a>

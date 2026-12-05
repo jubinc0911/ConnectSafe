@@ -8,9 +8,14 @@
     <div class="card">
       <form method="get" action="{{ url_for('lookup') }}">
         <div class="row">
+          <div style="grid-column:1/-1">
+            <label for="q">Keyword search (optional)</label>
+            <input id="q" name="q" value="{{ q or '' }}" placeholder="e.g. ORD, Chicago, United, ORD AA">
+            <p class="muted" style="margin:6px 0 0">Matches hub/carrier codes or names. You can still use the dropdowns below.</p>
+          </div>
           <div>
             <label for="hub">Transfer hub</label>
-            <select name="hub" id="hub" required>
+            <select name="hub" id="hub">
               <option value="">Select a hub</option>
               {% for h in hubs %}
               <option value="{{ h.iata_code }}" {{ 'selected' if h.iata_code == hub }}>{{ h.iata_code }} - {{ h.airport_name }}</option>

@@ -84,3 +84,38 @@ CREATE TABLE RecentLookups (
 );
 
 SHOW TABLES;
+
+CREATE TABLE TripAlerts (
+  alert_id INT AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT NOT NULL,
+  user_id INT NOT NULL,
+  allowed_delay_min INT NOT NULL,
+  message VARCHAR(255) NOT NULL,
+  resolved TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (trip_id) REFERENCES TrackedTrips(trip_id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES Users(user_id) ON DELETE CASCADE,
+  CHECK (resolved IN (0, 1))
+);
+
+CREATE TABLE TripRiskSnapshots (
+  snapshot_id INT AUTO_INCREMENT PRIMARY KEY,
+  trip_id INT NOT NULL,
+  user_id INT NOT NULL,
+  layover_min INT NOT NULL,
+  allowed_delay_min INT NOT NULL,
+  route_flights INT NOT NULL,
+  safe_flights INT NOT NULL,
+  pct_connect DECIMAL(5,1) NOT NULL,
+  hub_p80_delay INT NULL,
+  recommended_buffer_min INT NOT NULL,
+  risk_level VARCHAR(10) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (trip_id) REFERENCES TrackedTrips(trip_id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES Users(user_id) ON DELETE CASCADE,
+  CHECK (route_flights >= 0),
+  CHECK (safe_flights >= 0),
+  CHECK (pct_connect >= 0 AND pct_connect <= 100),
+  CHECK (risk_level IN ('ok', 'warning', 'risk')),
+  CHECK (recommended_buffer_min >= 0)
+);
