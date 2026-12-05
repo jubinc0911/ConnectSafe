@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Log in</h1>
+<p class="sub">Use your ConnectSafe account to manage saved trips.</p>
+
+<div class="card" style="max-width:420px">
+  <form method="post">
+    <div style="margin-bottom:14px">
+      <label>Username</label>
+      <input name="username" required autofocus>
+    </div>
+    <div style="margin-bottom:14px">
+      <label>Password</label>
+      <input type="password" name="password" required>
+    </div>
+    <button type="submit">Log in</button>
+  </form>
+  <p class="muted" style="margin:16px 0 0">
+    No account yet? <a href="{{ url_for('signup') }}">Sign up</a>
+  </p>
+</div>
+{% endblock %}

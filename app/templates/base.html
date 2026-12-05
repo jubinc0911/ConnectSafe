@@ -9,9 +9,9 @@
     * { box-sizing: border-box; }
     body { margin:0; font-family: Inter, system-ui, sans-serif; background:var(--bg); color:#111827; }
     header { background:#fff; border-bottom:1px solid var(--line); padding:14px 32px; display:flex; align-items:center; gap:24px; }
-    header .brand { font-weight:700; font-size:18px; }
+    header .brand { font-weight:700; font-size:18px; text-decoration:none; color:inherit; }
     header .brand small { font-weight:400; color:var(--muted); font-size:12px; margin-left:6px; }
-    nav { margin-left:auto; display:flex; gap:8px; }
+    nav { margin-left:auto; display:flex; gap:8px; align-items:center; }
     nav a { text-decoration:none; color:var(--muted); padding:8px 14px; border-radius:8px; }
     nav a.active { background:#e8f5ec; color:var(--green); border:1px solid #bfe3c9; }
     main { max-width:1100px; margin:0 auto; padding:24px 32px 64px; }
@@ -46,10 +46,20 @@
 </head>
 <body>
 <header>
-  <div class="brand">&#9992; ConnectSafe<small>by IlliniJoin</small></div>
+  <a class="brand" href="{{ url_for('index') }}">&#9992; ConnectSafe<small>by IlliniJoin</small></a>
   <nav>
     <a href="{{ url_for('lookup') }}" class="{{ 'active' if active == 'lookup' }}">Delay Lookup</a>
+    <a href="{{ url_for('search') }}" class="{{ 'active' if active == 'search' }}">Search</a>
     <a href="{{ url_for('trips') }}" class="{{ 'active' if active == 'trips' }}">Trip Analysis</a>
+    {% if current_user %}
+      <span class="muted" style="padding:8px 4px">{{ current_user.username }}</span>
+      <form class="inline" method="post" action="{{ url_for('logout') }}">
+        <button class="secondary" type="submit" style="padding:8px 14px">Log out</button>
+      </form>
+    {% else %}
+      <a href="{{ url_for('login') }}" class="{{ 'active' if active == 'login' }}">Log in</a>
+      <a href="{{ url_for('signup') }}" class="{{ 'active' if active == 'signup' }}">Sign up</a>
+    {% endif %}
   </nav>
 </header>
 <main>

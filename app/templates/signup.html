@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Sign up</h1>
+<p class="sub">Create an account to save trips and connection lookups.</p>
+
+<div class="card" style="max-width:420px">
+  <form method="post">
+    <div style="margin-bottom:14px">
+      <label>Username</label>
+      <input name="username" required autofocus minlength="3" maxlength="50">
+    </div>
+    <div style="margin-bottom:14px">
+      <label>Email</label>
+      <input type="email" name="email" required maxlength="255">
+    </div>
+    <div style="margin-bottom:14px">
+      <label>Password</label>
+      <input type="password" name="password" required minlength="6">
+    </div>
+    <button type="submit">Create account</button>
+  </form>
+  <p class="muted" style="margin:16px 0 0">
+    Already have an account? <a href="{{ url_for('login') }}">Log in</a>
+  </p>
+</div>
+{% endblock %}
