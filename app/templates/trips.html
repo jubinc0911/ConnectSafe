@@ -53,7 +53,7 @@
 {% if alerts %}
 <div class="card" style="border-color:#fecaca;background:#fef2f2">
   <h2>Trip alerts ({{ alerts|length }})</h2>
-  <p class="muted" style="margin-top:0">Created automatically by a DB trigger when allowed delay &lt; 0 (layover − MCT − buffer).</p>
+  <p class="muted" style="margin-top:0">Created by a DB trigger when allowed delay &lt; 0 (layover − MCT − buffer), or by Re-check when the historical connect rate is too low.</p>
   <ul style="margin:0;padding-left:18px">
     {% for a in alerts %}
     <li style="margin-bottom:6px">
@@ -76,6 +76,10 @@
 <div class="card">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
     <h2 style="margin:0">Saved Trips ({{ trips|length }})</h2>
+    {# Stage 4: runs the stored procedure in sync mode (updates TripAlerts) #}
+    <form class="inline" method="post" action="{{ url_for('trips_recheck') }}">
+      <button type="submit">Re-check all trips</button>
+    </form>
   </div>
   <p class="muted">
     {{ ns.risk_n }} at risk · {{ ns.warn_n }} warning ·
@@ -93,7 +97,7 @@
       <td>{{ t.user_buffer_min }} min</td>
       <td>P{{ t.risk_percentile }}</td>
       <td>
-        {% if rate and route_n > 0 %}
+        {% if rate and route_n > 0 and level != 'unknown' %}   {# Stage 4: 'unknown' (e.g. hub without MCT) goes to the No-history box #}
           <div class="donut-wrap">
             {{ connect_donut(rate.pct_connect, level) }}
             <div class="donut-label">
@@ -124,6 +128,12 @@
             <button type="submit">Update</button>
           </form>
         </details>
+        {# Stage 4: transaction that moves the next departure later until the trip meets its mode #}
+        {% if level in ('risk', 'warning') %}
+        <form class="inline" method="post" action="{{ url_for('trip_extend', trip_id=t.trip_id) }}" onsubmit="return confirm('Move the next departure later so this trip meets its risk mode?')">
+          <button type="submit" style="margin-top:6px">Extend layover</button>
+        </form>
+        {% endif %}
         <form class="inline" method="post" action="{{ url_for('trip_delete', trip_id=t.trip_id) }}" onsubmit="return confirm('Delete this trip?')">
           <button class="danger" type="submit" style="margin-top:6px">Delete</button>
         </form>

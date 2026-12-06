@@ -340,17 +340,59 @@ def parse_trip_form(form):
     return v, None
 
 
-def _risk_level(pct, threshold, route_flights=0):
+def call_proc(name, args=()):
+    """Run a stored procedure and return all of its result sets (a list of row lists)."""
+    marks = ", ".join(["%s"] * len(args))
+    with db() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"CALL {name}({marks})", args
+        )  # name is a constant, never user input
+        sets = []
+        while True:
+            if cur.description:
+                sets.append(list(cur.fetchall()))
+            if not cur.nextset():
+                break
+        conn.commit()
+        return sets
+
+
+def _risk_level(safe_flights, threshold, route_flights = 0):
     # pct = historical connect success % (higher = safer).
     # threshold = trip risk mode (80 or 90); warning band is 30pp below that.
     # 0 matching Flights → unknown (not scored as risk).
-    if int(route_flights or 0) == 0:
+    if route_flights == 0:
         return "unknown"
-    if pct >= threshold:
+    if safe_flights * 100 >= threshold * route_flights:
         return "ok"
-    if pct >= threshold - 30:
+    if safe_flights * 100 >= (threshold - 30) * route_flights:
         return "warning"
     return "risk"
+
+
+def trip_rates(uid):
+    """Connect rates and risk level per trip, via the stored procedure (read-only call)."""
+    try:
+        report, summary = call_proc("sp_assess_user_trips", (uid, 0))[:2]
+        return report, summary
+    except pymysql.err.MySQLError as e:
+        if (
+            e.args[0] != 1305
+        ):  # 1305 = procedure does not exist; anything else is a real error
+            raise
+        # Procedure not migrated yet: use the plain query.
+        report = fetch_all(Q_TRIP_RATES, {"uid": uid})
+        for r in report:
+            r["risk_level"] = (
+                "unknown"
+                if r["allowed_delay_min"] is None
+                else _risk_level(
+                    int(r["safe_flights"] or 0),
+                    int(r["route_flights"] or 0),
+                    int(r["risk_percentile"]),
+                )
+            )
+        return report, []
 
 
 @app.route("/trips")
@@ -371,14 +413,13 @@ def trips():
     # Always compute connect rates (can be slow without Stage 3 indexes).
     risk_rates = {}
     at_risk = {}
-    for r in fetch_all(Q_TRIP_RATES, {"uid": uid}):
-        pct = float(r["pct_connect"] or 0)
-        route_n = int(r["route_flights"] or 0)
-        level = _risk_level(pct, int(r["risk_percentile"]), route_n)
+    report, risk_summary = trip_rates(uid)          # Stage 4: procedure (or fallback query)
+    for r in report:
+        level = r["risk_level"]                      # Stage 4: level now comes from the procedure
         risk_rates[int(r["trip_id"])] = {
-            "pct_connect": pct,
+            "pct_connect": float(r["pct_connect"] or 0),
             "safe_flights": int(r["safe_flights"] or 0),
-            "route_flights": route_n,
+            "route_flights": int(r["route_flights"] or 0),
             "allowed_delay_min": int(r["allowed_delay_min"] or 0),
             "risk_level": level,
         }
@@ -403,6 +444,7 @@ def trips():
         trips=rows,
         at_risk=at_risk,
         risk_rates=risk_rates,
+        risk_summary=risk_summary,  # Stage 4: per-level summary from the procedure
         alerts=alerts,
         hubs=hubs(),
         carriers=carriers(),
@@ -461,6 +503,175 @@ def trip_delete(trip_id):
         (trip_id, current_user_id()),
     )
     flash("Trip deleted." if n else "Trip not found.", "success" if n else "error")
+    return redirect(url_for("trips"))
+
+
+# ---- Stage 4: re-check route + transaction (extend layover) ----
+@app.route("/trips/recheck", methods=["POST"])
+def trips_recheck():
+    """Re-assess all of the user's trips and sync TripAlerts (stored procedure, sync mode)."""
+    uid = current_user_id()
+    try:
+        _, summary = call_proc("sp_assess_user_trips", (uid, 1))[:2]
+    except pymysql.err.MySQLError as e:
+        flash(f"Could not re-check trips: {e.args[-1]}", "error")
+        return redirect(url_for("trips"))
+    counts = {r["risk_level"]: int(r["trips"]) for r in summary}
+    flash(
+        f"Re-checked {sum(counts.values())} trips: {counts.get('risk', 0)} at risk, "
+        f"{counts.get('warning', 0)} warning. Alerts updated.",
+        "success",
+    )
+    return redirect(url_for("trips"))
+
+
+# ---------------------------------------------------------------- transaction: fix a risky trip
+
+MAX_EXTEND_MIN = 240  # never push the onward flight back by more than 4 hours
+EXTEND_STEP_MIN = 5  # round the extra layover up to 5-minute steps
+
+
+class TripTxnAbort(Exception):
+    """A business rule failed: the transaction is rolled back and nothing changes."""
+
+
+def _extend_layover_once(trip_id, uid):
+    """Move a trip's next_departure later by the smallest amount that makes it meet its
+    risk percentile. One transaction, all or nothing:
+      1. lock the trip row and read its allowed delay          (join)
+      2. compute the nearest-rank P80/P90 arrival delay        (window functions)
+      3. resolve the trip's open alerts
+      4. push next_departure back by the missing minutes
+      5. re-read the saved trip and re-count safe flights; roll back if it is still short
+    Isolation: REPEATABLE READ. Step 2 and step 5 read Flights twice and must see the same
+    snapshot. SERIALIZABLE would turn those reads into shared-lock reads over hundreds of
+    Flights rows for no benefit (Flights is read-only), and READ COMMITTED could show two
+    different snapshots. The only row that needs a lock is the trip: FOR UPDATE OF t."""
+    conn = pymysql.connect(**DB_CONFIG)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+            )  # before BEGIN
+            conn.begin()
+
+            cur.execute(
+                """SELECT t.risk_percentile, t.carrier_code, t.origin_code, t.hub_code,
+                          TIMESTAMPDIFF(MINUTE, t.sched_arrival, t.next_departure)
+                              - a.mct_domestic - t.user_buffer_min AS allowed_delay_min
+                   FROM TrackedTrips t
+                       JOIN Airports a ON a.iata_code = t.hub_code
+                   WHERE t.trip_id = %s AND t.user_id = %s
+                   FOR UPDATE OF t""",  # lock the trip only, not the shared Airports row
+                (trip_id, uid),
+            )
+            trip = cur.fetchone()
+            if trip is None:
+                raise TripTxnAbort("Trip not found.")
+            if trip["allowed_delay_min"] is None:
+                raise TripTxnAbort("The hub has no minimum connection time on file.")
+            pctl = int(trip["risk_percentile"])
+            allowed = int(trip["allowed_delay_min"])
+
+            cur.execute(
+                """SELECT COUNT(*) AS route_flights,
+                          MIN(CASE WHEN cum * 100 >= %s * total THEN arr_delay END) AS needed_delay
+                   FROM (SELECT arr_delay,
+                                COUNT(*) OVER (ORDER BY arr_delay
+                                               RANGE BETWEEN UNBOUNDED PRECEDING
+                                                         AND CURRENT ROW) AS cum,
+                                COUNT(*) OVER () AS total
+                         FROM Flights
+                         WHERE origin = %s AND dest = %s AND carrier_code = %s
+                           AND cancelled = 0 AND diverted = 0 AND arr_delay IS NOT NULL) w""",
+                (pctl, trip["origin_code"], trip["hub_code"], trip["carrier_code"]),
+            )
+            stats = cur.fetchone()
+            if stats["route_flights"] == 0:
+                raise TripTxnAbort(
+                    "No completed flights on this route to base a suggestion on."
+                )
+            shortfall = int(stats["needed_delay"]) - allowed
+            if shortfall <= 0:
+                raise TripTxnAbort(
+                    "This trip already meets its target; nothing to change."
+                )
+            extra = -(-shortfall // EXTEND_STEP_MIN) * EXTEND_STEP_MIN
+            if extra > MAX_EXTEND_MIN:
+                raise TripTxnAbort(
+                    f"Meeting the {pctl}% target would need {extra} more minutes "
+                    f"(limit {MAX_EXTEND_MIN}); trip left unchanged."
+                )
+
+            try:
+                cur.execute(
+                    "UPDATE TripAlerts SET resolved = 1 "
+                    "WHERE trip_id = %s AND user_id = %s AND resolved = 0",
+                    (trip_id, uid),
+                )
+            except pymysql.err.ProgrammingError:
+                pass  # TripAlerts not migrated yet
+            cur.execute(
+                """UPDATE TrackedTrips SET next_departure = next_departure + INTERVAL %s MINUTE
+                   WHERE trip_id = %s AND user_id = %s""",
+                (extra, trip_id, uid),
+            )
+
+            cur.execute(
+                """SELECT COUNT(*) AS route_flights,
+                          COALESCE(SUM(f.arr_delay <= x.allowed_delay_min), 0) AS safe_flights
+                   FROM (SELECT t.origin_code, t.hub_code, t.carrier_code,
+                                TIMESTAMPDIFF(MINUTE, t.sched_arrival, t.next_departure)
+                                    - a.mct_domestic - t.user_buffer_min AS allowed_delay_min
+                         FROM TrackedTrips t
+                             JOIN Airports a ON a.iata_code = t.hub_code
+                         WHERE t.trip_id = %s) x
+                       JOIN Flights f
+                           ON f.origin = x.origin_code AND f.dest = x.hub_code
+                          AND f.carrier_code = x.carrier_code
+                   WHERE f.cancelled = 0 AND f.diverted = 0 AND f.arr_delay IS NOT NULL""",
+                (trip_id,),
+            )
+            chk = cur.fetchone()
+            if int(chk["safe_flights"]) * 100 < pctl * int(chk["route_flights"]):
+                raise TripTxnAbort("The change did not reach the target; rolled back.")
+
+            conn.commit()
+            return True, (
+                f"Moved the onward departure {extra} min later; "
+                f"this trip now meets its {pctl}% target."
+            )
+    except TripTxnAbort as e:
+        conn.rollback()
+        return False, str(e)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def extend_layover(trip_id, uid):
+    """Returns (ok, message). A deadlock victim (MySQL error 1213) is retried, up to 3 attempts."""
+    for attempt in range(3):
+        try:
+            return _extend_layover_once(trip_id, uid)
+        except pymysql.err.OperationalError as e:
+            if e.args[0] == 1213 and attempt < 2:
+                continue
+            raise
+    raise RuntimeError(
+        "unreachable"
+    )  # every attempt returns or raises; this keeps type checkers happy
+
+
+@app.route("/trips/<int:trip_id>/extend", methods=["POST"])
+def trip_extend(trip_id):
+    try:
+        ok, msg = extend_layover(trip_id, current_user_id())
+        flash(msg, "success" if ok else "info")
+    except pymysql.err.MySQLError as e:
+        flash(f"Could not update trip: {e.args[-1]}", "error")
     return redirect(url_for("trips"))
 
 
