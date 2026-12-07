@@ -388,8 +388,8 @@ def trip_rates(uid):
                 if r["allowed_delay_min"] is None
                 else _risk_level(
                     int(r["safe_flights"] or 0),
-                    int(r["route_flights"] or 0),
                     int(r["risk_percentile"]),
+                    int(r["route_flights"] or 0),
                 )
             )
         return report, []
